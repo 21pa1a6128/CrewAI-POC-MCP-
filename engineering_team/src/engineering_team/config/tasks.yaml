@@ -1,0 +1,83 @@
+design_task:
+  description: >
+    Take the high level requirements described here and prepare a detailed design for the engineer;
+    everything should be in 1 python module, but outline the classes and methods in the module.
+    Here are the requirements: {requirements}
+    IMPORTANT: Only output the design in markdown format, laying out in detail the classes and functions in the module, describing the functionality.
+  expected_output: >
+    A detailed design for the engineer, identifying the classes and functions in the module.
+  agent: engineering_lead
+  output_file: output/{module_name}_design.md
+
+code_task:
+  description: >
+    Write a python module that implements the design described by the engineering lead, in order to achieve the requirements.
+    Here are the requirements: {requirements}
+  expected_output: >
+    A python module that implements the design and achieves the requirements.
+    IMPORTANT: Output ONLY the raw Python code without any markdown formatting, code block delimiters, or backticks.
+    The output should be valid Python code that can be directly saved to a file and executed.
+  agent: backend_engineer
+  context:
+    - design_task
+  output_file: output/{module_name}
+
+code_review_task:
+  description: >
+    Strictly validate the generated code against the Engineering Lead's requirements and design plan.
+    Check for:
+    - Missing features from the original requirements
+    - Incomplete implementations
+    - Requirement mismatches
+    - Code quality issues
+    - Design violations
+    - Missing error handling
+    - Incorrect method signatures or functionality
+
+    Provide structured feedback in the following format:
+    STATUS: [APPROVED/CHANGES_REQUIRED]
+    CONFIDENCE: [0.0-1.0]
+    ISSUES_FOUND: [List specific issues with details]
+    MISSING_FEATURES: [List any missing requirements]
+    RECOMMENDATIONS: [Specific actionable recommendations]
+
+    Only approve if confidence >= 0.85 and no critical issues remain.
+    Here are the original requirements: {requirements}
+  expected_output: >
+    A structured code review report with status, confidence score, issues found, and recommendations.
+  agent: code_reviewer
+  context:
+    - design_task
+    - code_task
+  output_file: output/{module_name}_review.md
+
+frontend_task:
+  description: >
+    Write a gradio UI in a module app.py that demonstrates the given backend class in {module_name}.
+    Assume there is only 1 user, and keep the UI very simple indeed - just a prototype or demo.
+    Here are the requirements: {requirements}
+    IMPORTANT: Use ONLY these Gradio components: gr.Blocks(), gr.Row(), gr.Column(), gr.Textbox(), gr.Number(), gr.Button(), gr.Markdown(), gr.Slider(), gr.Dropdown().
+    DO NOT use gr.Subheader(), gr.Header(), gr.Tab(), or any other deprecated/non-existent components.
+    Use gr.Markdown("## Section Title") for headings instead of gr.Subheader() or gr.Header().
+    The app should call demo.launch() at the end with no arguments (Gradio will handle port assignment).
+  expected_output: >
+    A gradio UI in module app.py that demonstrates the given backend class.
+    The file should be ready so that it can be run as-is, in the same directory as the backend module, and it should import the backend class from {module_name}.
+    IMPORTANT: Output ONLY the raw Python code without any markdown formatting, code block delimiters, or backticks.
+    The output should be valid Python code that can be directly saved to a file and executed.
+  agent: frontend_engineer
+  context:
+    - code_task
+  output_file: output/app.py
+
+test_task:
+  description: >
+    Write unit tests for the given backend module {module_name} and create a test_{module_name} in the same directory as the backend module.
+  expected_output: >
+    A test_{module_name} module that tests the given backend module.
+    IMPORTANT: Output ONLY the raw Python code without any markdown formatting, code block delimiters, or backticks.
+    The output should be valid Python code that can be directly saved to a file and executed.
+  agent: test_engineer
+  context:
+    - code_task
+  output_file: output/test_{module_name}
