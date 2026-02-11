@@ -1,90 +1,72 @@
 import unittest
-from accounts import Account, Transaction, get_share_price
+from unittest.mock import patch, MagicMock
+from accounts import Account, get_share_price
 
 class TestAccount(unittest.TestCase):
 
-    def test_init(self):
-        account = Account(1000)
-        self.assertEqual(account.initial_deposit, 1000)
-        self.assertEqual(account.balance, 1000)
-        self.assertEqual(account.holdings, {})
-        self.assertEqual(account.transactions, [])
+    def setUp(self):
+        self.account = Account("Test User")
 
-    def test_deposit(self):
-        account = Account(1000)
-        account.deposit(500)
-        self.assertEqual(account.balance, 1500)
+    def test_create_account(self):
+        self.assertIsInstance(self.account, Account)
+        self.assertEqual(self.account.owner, "Test User")
 
-    def test_withdraw(self):
-        account = Account(1000)
-        account.withdraw(500)
-        self.assertEqual(account.balance, 500)
+    def test_deposit_funds(self):
+        self.account.deposit(100)
+        self.assertEqual(self.account.balance, 100)
 
-    def test_withdraw_insufficient_funds(self):
-        account = Account(1000)
-        with self.assertRaises(Exception):
-            account.withdraw(1500)
+    def test_withdraw_funds(self):
+        self.account.deposit(100)
+        result = self.account.withdraw(50)
+        self.assertTrue(result)
+        self.assertEqual(self.account.balance, 50)
+        result = self.account.withdraw(100)
+        self.assertFalse(result)
+        self.assertEqual(self.account.balance, 50)
 
-    def test_buy(self):
-        account = Account(1000)
-        account.buy('AAPL', 5)
-        self.assertIn('AAPL', account.holdings)
-        self.assertEqual(account.holdings['AAPL'], 5)
-        self.assertEqual(len(account.transactions), 1)
-        transaction = account.transactions[0]
-        self.assertEqual(transaction.symbol, 'AAPL')
-        self.assertEqual(transaction.quantity, 5)
-        self.assertEqual(transaction.type, 'buy')
+    @patch('accounts.get_share_price', return_value=10.0)
+    def test_buy_shares(self, mock_get_share_price):
+        self.account.deposit(100)
+        success = self.account.buy_shares("AAPL", 5, mock_get_share_price("AAPL"))
+        self.assertTrue(success)
+        self.assertEqual(self.account.balance, 50)
+        self.assertEqual(self.account.shares["AAPL"], 5)
 
-    def test_buy_insufficient_funds(self):
-        account = Account(1000)
-        with self.assertRaises(Exception):
-            account.buy('GOOGL', 1)
+    @patch('accounts.get_share_price', return_value=10.0)
+    def test_sell_shares(self, mock_get_share_price):
+        self.account.deposit(100)
+        self.account.buy_shares("AAPL", 5, mock_get_share_price("AAPL"))
+        success = self.account.sell_shares("AAPL", 3, mock_get_share_price("AAPL"))
+        self.assertTrue(success)
+        self.assertEqual(self.account.shares["AAPL"], 2)
+        self.assertEqual(self.account.balance, 80)
+        success = self.account.sell_shares("AAPL", 5, mock_get_share_price("AAPL"))
+        self.assertFalse(success)
 
-    def test_sell(self):
-        account = Account(1000)
-        account.buy('AAPL', 10)
-        account.sell('AAPL', 5)
-        self.assertEqual(account.holdings['AAPL'], 5)
-        self.assertEqual(len(account.transactions), 2)
-        transaction = account.transactions[1]
-        self.assertEqual(transaction.symbol, 'AAPL')
-        self.assertEqual(transaction.quantity, 5)
-        self.assertEqual(transaction.type, 'sell')
+    def test_get_portfolio_summary(self):
+        self.account.deposit(100)
+        self.account.buy_shares("AAPL", 5, 10)
+        summary = self.account.get_portfolio_summary()
+        self.assertIn("AAPL", summary)
+        self.assertIn("5 shares", summary)
 
-    def test_sell_insufficient_shares(self):
-        account = Account(1000)
-        account.buy('AAPL', 5)
-        with self.assertRaises(Exception):
-            account.sell('AAPL', 10)
+    def test_list_transactions(self):
+        self.account.deposit(100)
+        self.account.withdraw(20)
+        transactions = self.account.list_transactions()
+        self.assertEqual(len(transactions), 2)
+        self.assertIn("Deposited $100", transactions[0])
+        self.assertIn("Withdrew $20", transactions[1])
 
-    def test_get_holdings(self):
-        account = Account(1000)
-        account.buy('AAPL', 5)
-        account.buy('TSLA', 2)
-        self.assertEqual(account.get_holdings(), {'AAPL': 5, 'TSLA': 2})
-
-    def test_get_balance(self):
-        account = Account(1000)
-        account.deposit(500)
-        self.assertEqual(account.get_balance(), 1500)
-
-    def test_get_profit_loss(self):
-        account = Account(1000)
-        account.deposit(500)
-        self.assertEqual(account.get_profit_loss(), 500)
-
-    def test_get_transactions(self):
-        account = Account(1000)
-        account.buy('AAPL', 5)
-        account.sell('AAPL', 2)
-        self.assertEqual(len(account.get_transactions()), 2)
-
-    def test_get_share_price(self):
-        self.assertEqual(get_share_price('AAPL'), 150.0)
-        self.assertEqual(get_share_price('TSLA'), 200.0)
-        self.assertEqual(get_share_price('GOOGL'), 2500.0)
-        self.assertEqual(get_share_price('Unknown'), 0.0)
+    @patch('accounts.get_share_price', side_effect=lambda symbol: 10.0 if symbol == "AAPL" else 15.0)
+    def test_calculate_profit_loss(self, mock_get_share_price):
+        self.account.deposit(150)
+        self.account.buy_shares("AAPL", 5, 10)  # No profit/loss
+        profit_loss = self.account.calculate_profit_loss()
+        self.assertEqual(profit_loss, 0)
+        self.account.buy_shares("TSLA", 5, 12)  # Loss
+        profit_loss = self.account.calculate_profit_loss()
+        self.assertEqual(profit_loss, -10)
 
 if __name__ == '__main__':
     unittest.main()

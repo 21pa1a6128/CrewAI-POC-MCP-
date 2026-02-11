@@ -11,21 +11,41 @@ design_task:
 
 code_task:
   description: >
-    Write a python module that implements the design described by the engineering lead, in order to achieve the requirements.
-    Here are the requirements: {requirements}
+    You are given:
+    - A design specification
+    - Existing Python code (if present)
+    - Reviewer feedback (if present)
+
+    Your job:
+    - If no existing code is provided: generate full implementation.
+    - If existing code is provided: modify ONLY the necessary parts to address reviewer feedback.
+    - Do NOT rewrite the entire module unless explicitly required.
+
+    You MUST:
+    - Perform incremental development
+    - Preserve correct existing logic
+    - Patch missing features
+    - Improve code quality only where necessary
+
+    Inputs:
+    Requirements: {requirements}
+    Design Specification: {existing_design}
+    Existing Code: {existing_code}
+    Reviewer Feedback: {reviewer_feedback}
+
   expected_output: >
     A python module that implements the design and achieves the requirements.
     IMPORTANT: Output ONLY the raw Python code without any markdown formatting, code block delimiters, or backticks.
     The output should be valid Python code that can be directly saved to a file and executed.
   agent: backend_engineer
-  context:
-    - design_task
   output_file: output/{module_name}
 
 code_review_task:
   description: >
     Strictly validate the generated code against the Engineering Lead's requirements and design plan.
     Check for:
+    - Reviewer feedback from previous iteration has been correctly implemented.
+    - Only required code areas were modified.
     - Missing features from the original requirements
     - Incomplete implementations
     - Requirement mismatches
@@ -43,11 +63,11 @@ code_review_task:
 
     Only approve if confidence >= 0.85 and no critical issues remain.
     Here are the original requirements: {requirements}
+    Here is the design specification: {existing_design}
   expected_output: >
     A structured code review report with status, confidence score, issues found, and recommendations.
   agent: code_reviewer
   context:
-    - design_task
     - code_task
   output_file: output/{module_name}_review.md
 

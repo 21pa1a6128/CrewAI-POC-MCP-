@@ -1,12 +1,11 @@
 #!/usr/bin/env python
-import sys
-import warnings
 import os
-import asyncio
-import time
-from datetime import datetime
-from functools import wraps
 import re
+import sys
+import time
+import warnings
+from functools import wraps
+from typing import Optional
 
 from crewai import Crew, Process
 from engineering_team.crew import EngineeringTeam
@@ -15,57 +14,67 @@ warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
 
 
 def exponential_backoff_retry(max_retries=5, initial_delay=2):
-    """Decorator for exponential backoff retry with rate limit handling"""
+    """Decorator for exponential backoff retry with rate limit handling."""
+
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             retry_count = 0
             delay = initial_delay
-
             while retry_count < max_retries:
                 try:
                     return func(*args, **kwargs)
                 except Exception as e:
                     error_msg = str(e)
-                    # Check for rate limit errors
-                    if 'rate_limit' in error_msg.lower() or '429' in error_msg or 'RateLimitError' in str(type(e).__name__):
+                    if (
+                        "rate_limit" in error_msg.lower()
+                        or "429" in error_msg
+                        or "RateLimitError" in str(type(e).__name__)
+                    ):
                         retry_count += 1
 
-                        # Try to extract wait time from error message (e.g., "try again in 1m29.856s" or "6m15.84s")
-                        wait_time_match = re.search(r'try again in ([\d.]+)s', error_msg, re.IGNORECASE)
+                        wait_time_match = re.search(
+                            r"try again in (?:(\d+)m)?([\d.]+)s",
+                            error_msg,
+                            re.IGNORECASE,
+                        )
                         if wait_time_match:
-                            wait_seconds = float(wait_time_match.group(1))
-                            # Use the API's suggested wait time, but cap at 15 minutes
-                            delay = min(wait_seconds + 1, 900)  # Add 1s buffer, max 15 minutes
-                            wait_minutes = int(delay // 60)
-                            wait_secs = int(delay % 60)
-                            print(f"⏳ Rate limit detected. API suggests waiting {wait_minutes}m {wait_secs}s. Retrying in {delay:.1f}s (attempt {retry_count}/{max_retries})...")
+                            wait_minutes = int(wait_time_match.group(1) or 0)
+                            wait_seconds = float(wait_time_match.group(2))
+                            wait_total_seconds = (wait_minutes * 60) + wait_seconds
+                            delay = min(wait_total_seconds + 1, 900)
+                            delay_minutes = int(delay // 60)
+                            delay_secs = int(delay % 60)
+                            print(
+                                f"Rate limit detected. API suggests waiting {delay_minutes}m {delay_secs}s. "
+                                f"Retrying in {delay:.1f}s (attempt {retry_count}/{max_retries})..."
+                            )
                         else:
-                            print(f"⏳ Rate limit detected. Retrying in {delay}s (attempt {retry_count}/{max_retries})...")
-                            delay = min(delay * 2, 900)  # Exponential backoff, max 15 minutes
+                            print(
+                                f"Rate limit detected. Retrying in {delay}s "
+                                f"(attempt {retry_count}/{max_retries})..."
+                            )
+                            delay = min(delay * 2, 900)
 
                         if retry_count >= max_retries:
-                            if wait_time_match:
-                                wait_seconds = float(wait_time_match.group(1))
-                                wait_minutes = int(wait_seconds // 60)
-                                wait_secs = int(wait_seconds % 60)
-                                raise RuntimeError(
-                                    f"Rate limit exceeded after {max_retries} retries.\n"
-                                    f"Please try again in {wait_minutes}m {wait_secs}s (or switch to a different LLM provider)."
-                                )
-                            raise RuntimeError(f"Rate limit exceeded after {max_retries} retries. Please try again later or switch to a different LLM provider.")
+                            raise RuntimeError(
+                                f"Rate limit exceeded after {max_retries} retries. "
+                                "Please try again later or switch to a different LLM provider."
+                            )
 
                         time.sleep(delay)
                     else:
                         raise
 
         return wrapper
+
     return decorator
 
-# Create engineering_team root output directory if it doesn't exist
+
+# Create engineering_team root output directory if it doesn't exist.
 _root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# output folder lives in the project engineering_team root (next to src)
-os.makedirs(os.path.join(_root_dir, 'output'), exist_ok=True)
+os.makedirs(os.path.join(_root_dir, "output"), exist_ok=True)
+
 
 requirements = """
 A simple account management system for a trading simulation platform.
@@ -83,172 +92,281 @@ module_name = "accounts.py"
 class_name = "Account"
 
 
-def run():
-    """
-    Run the engineering crew with iterative code review and improvement.
-    """
-    base_inputs = {
-        'requirements': requirements,
-        'module_name': module_name,
-        'class_name': class_name
-    }
+def _using_groq(selected_llm: Optional[str]) -> bool:
+    if selected_llm:
+        return selected_llm.lower().startswith("groq/")
 
-    # Before running, ensure required LLM support is available (e.g., LiteLLM for Groq)
-    from crewai.llm import LITELLM_AVAILABLE
-    # Detect if config references Groq models
-    agents_cfg_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config', 'agents.yaml')
+    agents_cfg_file = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "config", "agents.yaml"
+    )
     try:
-        with open(agents_cfg_file, 'r', encoding='utf-8') as f:
+        with open(agents_cfg_file, "r", encoding="utf-8") as f:
             agents_text = f.read()
     except Exception:
-        agents_text = ''
+        agents_text = ""
+    return "groq/" in agents_text.lower()
 
-    if 'groq/' in agents_text and not LITELLM_AVAILABLE:
+
+def _ensure_llm_support(selected_llm: Optional[str]):
+    from crewai.llm import LITELLM_AVAILABLE
+
+    if _using_groq(selected_llm) and not LITELLM_AVAILABLE:
         raise RuntimeError(
-            'Groq models are configured but LiteLLM (litellm) is not installed.\n'
-            'Install litellm (pip install litellm) and set GROQ_API_KEY in environment or .env.\n'
-            'See engineering_team/GROQ_README.md for details.'
+            "Groq models are configured but LiteLLM (litellm) is not installed.\n"
+            "Install litellm (pip install litellm) and set GROQ_API_KEY in environment or .env.\n"
+            "See engineering_team/GROQ_README.md for details."
         )
 
-    # Configure fallback LLM if specified
-    fallback_llm = os.getenv("FALLBACK_LLM")
-    if fallback_llm:
-        print(f"🔧 Configuring fallback LLM: {fallback_llm}")
-        EngineeringTeam().set_fallback_llm(fallback_llm)
 
-    # Run the crew from the engineering_team root so outputs land in engineering_team/output
+def _create_team(llm_model: Optional[str], fallback_llm: Optional[str]) -> EngineeringTeam:
+    team = EngineeringTeam()
+    if llm_model:
+        team.set_llm_override(llm_model)
+    if fallback_llm:
+        team.set_fallback_llm(fallback_llm)
+    return team
+
+
+def _override_agents_yaml_llm(selected_llm: Optional[str]):
+    """Override llm for all agents in config/agents.yaml at runtime."""
+    if not selected_llm:
+        return
+
+    agents_cfg_file = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "config", "agents.yaml"
+    )
+
+    with open(agents_cfg_file, "r", encoding="utf-8") as f:
+        original_text = f.read()
+
+    try:
+        import yaml  # type: ignore
+
+        data = yaml.safe_load(original_text) or {}
+        if isinstance(data, dict):
+            for agent_name, cfg in data.items():
+                if isinstance(cfg, dict):
+                    cfg["llm"] = selected_llm
+            updated_text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+        else:
+            updated_text = original_text
+    except Exception:
+        # Fallback: replace any existing indented llm lines.
+        updated_text = re.sub(
+            r"(?m)^(\s*llm:\s*).*$",
+            rf"\1{selected_llm}",
+            original_text,
+        )
+
+    with open(agents_cfg_file, "w", encoding="utf-8") as f:
+        f.write(updated_text)
+
+    print(f"Runtime YAML override applied to all agents: {selected_llm}")
+
+
+def run_workflow(
+    requirements_text: str,
+    module_name_text: str,
+    class_name_text: str,
+    llm_model: Optional[str] = None,
+    max_iterations: int = 3,
+):
+    """Run design once, then iterate code+review until approved, then generate frontend+tests."""
+    base_inputs = {
+        "requirements": requirements_text,
+        "module_name": module_name_text,
+        "class_name": class_name_text,
+    }
+
+    _ensure_llm_support(llm_model)
+    fallback_llm = os.getenv("FALLBACK_LLM")
+    _override_agents_yaml_llm(llm_model)
+
     orig_cwd = os.getcwd()
-    package_dir = os.path.dirname(os.path.abspath(__file__))
     root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     os.chdir(root_dir)
 
-    # Ensure output is created and importable
-    output_dir = os.path.join(root_dir, 'output')
+    output_dir = os.path.join(root_dir, "output")
     os.makedirs(output_dir, exist_ok=True)
 
-    import sys
     if output_dir not in sys.path:
         sys.path.insert(0, output_dir)
 
     try:
-        max_iterations = 3
-        iteration = 0
+        current_code = ""
+        current_design = ""
         reviewer_feedback = ""
 
+        print("\nGenerating initial design...")
+        design_team = _create_team(llm_model, fallback_llm)
+        design_crew = Crew(
+            agents=[design_team.engineering_lead()],
+            tasks=[design_team.design_task()],
+            process=Process.sequential,
+            verbose=True,
+        )
+
+        @exponential_backoff_retry(max_retries=5, initial_delay=2)
+        def execute_design():
+            print("Executing design task...")
+            return design_crew.kickoff(inputs=base_inputs)
+
+        execute_design()
+
+        design_file = os.path.join(output_dir, f"{module_name_text}_design.md")
+        if os.path.exists(design_file):
+            with open(design_file, "r", encoding="utf-8") as f:
+                current_design = f.read()
+        else:
+            print("Design file not found after design step, continuing with empty design context.")
+
+        iteration = 0
         while iteration < max_iterations:
             iteration += 1
-            print(f"\n🔄 Starting iteration {iteration}/{max_iterations}")
+            print(f"\nStarting code iteration {iteration}/{max_iterations}")
 
-            # Prepare inputs with reviewer feedback if available
             inputs = base_inputs.copy()
-            if reviewer_feedback:
-                inputs['requirements'] = f"{requirements}\n\nPREVIOUS REVIEWER FEEDBACK (Address these issues):\n{reviewer_feedback}"
+            inputs["existing_design"] = current_design or ""
+            inputs["existing_code"] = current_code or ""
+            inputs["reviewer_feedback"] = reviewer_feedback or ""
 
-            # Create crew with conditional tasks based on iteration
-            crew_instance = EngineeringTeam()
-
-            if iteration == 1:
-                # First iteration: run design -> code -> review
-                tasks = [crew_instance.design_task(), crew_instance.code_task(), crew_instance.code_review_task()]
-            else:
-                # Subsequent iterations: run design -> code -> review (with feedback)
-                tasks = [crew_instance.design_task(), crew_instance.code_task(), crew_instance.code_review_task()]
-
-            crew = Crew(
-                agents=[crew_instance.engineering_lead(), crew_instance.backend_engineer(), crew_instance.code_reviewer()],
-                tasks=tasks,
+            iteration_team = _create_team(llm_model, fallback_llm)
+            iteration_crew = Crew(
+                agents=[iteration_team.backend_engineer(), iteration_team.code_reviewer()],
+                tasks=[iteration_team.code_task(), iteration_team.code_review_task()],
                 process=Process.sequential,
                 verbose=True,
             )
 
-            # Execute with rate limit handling
             @exponential_backoff_retry(max_retries=5, initial_delay=2)
             def execute_iteration():
-                print(f"🚀 Executing iteration {iteration} with rate limit handling...")
-                result = crew.kickoff(inputs=inputs)
-                return result
+                print(f"Executing code/review iteration {iteration}...")
+                return iteration_crew.kickoff(inputs=inputs)
 
-            result = execute_iteration()
+            execute_iteration()
 
-            # Check review output
-            review_file = os.path.join(output_dir, f"{module_name}_review.md")
-            if os.path.exists(review_file):
-                with open(review_file, 'r', encoding='utf-8') as f:
-                    review_content = f.read()
+            code_file = os.path.join(output_dir, module_name_text)
+            review_file = os.path.join(output_dir, f"{module_name_text}_review.md")
 
-                print(f"\n📋 Review output from iteration {iteration}:")
-                print(review_content[:500] + "..." if len(review_content) > 500 else review_content)
+            if os.path.exists(code_file):
+                with open(code_file, "r", encoding="utf-8") as f:
+                    current_code = f.read()
 
-                # Parse review status and confidence
-                status_match = re.search(r'STATUS:\s*(APPROVED|CHANGES_REQUIRED)', review_content, re.IGNORECASE)
-                confidence_match = re.search(r'CONFIDENCE:\s*([0-9.]+)', review_content, re.IGNORECASE)
-
-                status = status_match.group(1).upper() if status_match else "UNKNOWN"
-                confidence = float(confidence_match.group(1)) if confidence_match else 0.0
-
-                print(f"📊 Parsed Review Status: '{status}', Confidence: {confidence}")
-
-                if status == "APPROVED" or confidence >= 0.85:
-                    print(f"✅ Code approved in iteration {iteration}!")
-                    break
-                elif status == "CHANGES_REQUIRED" and iteration < max_iterations:
-                    print(f"🔄 Changes required. Starting iteration {iteration + 1} with feedback...")
-                    reviewer_feedback = review_content
-                    continue
-                else:
-                    print(f"❌ Maximum iterations reached ({iteration}/{max_iterations}) or review failed. Proceeding with current implementation.")
-                    break
-            else:
-                print(f"⚠️  Review file not found. Proceeding with current implementation.")
+            if not os.path.exists(review_file):
+                print("Review file not found. Proceeding with current implementation.")
                 break
 
-        # Run final tasks (frontend and test) with approved code
-        print("🎨 Generating frontend and tests...")
-        final_crew = EngineeringTeam()
-        final_tasks = [final_crew.frontend_task(), final_crew.test_task()]
+            with open(review_file, "r", encoding="utf-8") as f:
+                review_content = f.read()
 
-        final_crew_obj = Crew(
-            agents=[final_crew.frontend_engineer(), final_crew.test_engineer()],
-            tasks=final_tasks,
+            print(f"\nReview output from iteration {iteration}:")
+            print(review_content[:500] + "..." if len(review_content) > 500 else review_content)
+
+            status_match = re.search(
+                r"STATUS:\s*(APPROVED|CHANGES_REQUIRED)", review_content, re.IGNORECASE
+            )
+            confidence_match = re.search(r"CONFIDENCE:\s*([0-9.]+)", review_content, re.IGNORECASE)
+
+            status = status_match.group(1).upper() if status_match else "UNKNOWN"
+            try:
+                confidence = float(confidence_match.group(1)) if confidence_match else 0.0
+            except ValueError:
+                confidence = 0.0
+
+            print(f"Parsed review status: '{status}', confidence: {confidence}")
+
+            if status == "APPROVED" or confidence >= 0.85:
+                print(f"Code approved in iteration {iteration}.")
+                break
+
+            if status == "CHANGES_REQUIRED" and iteration < max_iterations:
+                reviewer_feedback = review_content
+                print(f"Changes required. Continuing to iteration {iteration + 1}...")
+                continue
+
+            print(
+                f"Maximum iterations reached ({iteration}/{max_iterations}) or review inconclusive. "
+                "Proceeding with current implementation."
+            )
+            break
+
+        print("Generating frontend and tests...")
+        final_inputs = base_inputs.copy()
+        final_inputs["existing_design"] = current_design or ""
+        final_inputs["existing_code"] = current_code or ""
+        final_inputs["reviewer_feedback"] = reviewer_feedback or ""
+
+        final_team = _create_team(llm_model, fallback_llm)
+        final_crew = Crew(
+            agents=[final_team.frontend_engineer(), final_team.test_engineer()],
+            tasks=[final_team.frontend_task(), final_team.test_task()],
             process=Process.sequential,
             verbose=True,
         )
 
         @exponential_backoff_retry(max_retries=5, initial_delay=2)
         def execute_final():
-            print("🚀 Executing final tasks (frontend & tests)...")
-            result = final_crew_obj.kickoff(inputs=base_inputs)
-            return result
+            print("Executing final tasks (frontend + tests)...")
+            return final_crew.kickoff(inputs=final_inputs)
 
         final_result = execute_final()
-        
-        # Push to GitHub if repo URL is provided
+
         repo_url = os.getenv("GITHUB_REPO_URL")
         if repo_url:
             try:
                 from .git_push import gitpush
+
                 gitpush(repo_url)
-                print("🚀 Code pushed to GitHub successfully!")
+                print("Code pushed to GitHub successfully.")
             except Exception as e:
-                print(f"⚠️ Failed to push to GitHub: {repo_url} {e}")
-        
-        print("✅ Complete engineering process finished!")
+                print(f"Failed to push to GitHub: {repo_url} {e}")
+
+        print("Complete engineering process finished.")
         return final_result
 
     finally:
         os.chdir(orig_cwd)
 
 
+def run(
+    requirements_text: str = requirements,
+    module_name_text: str = module_name,
+    class_name_text: str = class_name,
+    llm_model: Optional[str] = None,
+    max_iterations: int = 3,
+):
+    """Backward-compatible wrapper used by CLI and other callers."""
+    return run_workflow(
+        requirements_text=requirements_text,
+        module_name_text=module_name_text,
+        class_name_text=class_name_text,
+        llm_model=llm_model,
+        max_iterations=max_iterations,
+    )
+
+
 def start_ui():
     # Launch the web UI (Gradio)
     from engineering_team.ui import start_ui as _start_ui
+
     _start_ui()
 
 
+def _get_cli_arg(flag: str) -> Optional[str]:
+    if flag not in sys.argv:
+        return None
+    idx = sys.argv.index(flag)
+    if idx + 1 >= len(sys.argv):
+        raise ValueError(f"Missing value for {flag}")
+    return sys.argv[idx + 1]
+
+
 if __name__ == "__main__":
-    import sys
     # Default behavior: launch the web UI. Pass --cli to run the crew directly.
-    if '--cli' in sys.argv:
-        run()
+    if "--cli" in sys.argv:
+        cli_llm = _get_cli_arg("--llm") or os.getenv("LLM_MODEL")
+        cli_max_iterations = _get_cli_arg("--max-iterations")
+        max_iterations = int(cli_max_iterations) if cli_max_iterations else 3
+        run(llm_model=cli_llm, max_iterations=max_iterations)
     else:
         start_ui()

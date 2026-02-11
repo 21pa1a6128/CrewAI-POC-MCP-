@@ -9,9 +9,6 @@ import sys
 import socket
 import re
 
-from engineering_team.crew import EngineeringTeam
-
-
 def find_available_port(start_port=7861, max_attempts=100):
     """Find an available port starting from start_port"""
     for port in range(start_port, start_port + max_attempts):
@@ -358,7 +355,7 @@ def push_to_git_repo(output_dir: str, repo_url: str, branch_name: str) -> str:
         return f"❌ Error pushing to git: {str(e)}"
 
 
-def run_kickoff(requirements: str, module_name: str, class_name: str, llm_model: str = None):
+def _run_kickoff_legacy(requirements: str, module_name: str, class_name: str, llm_model: str = None):
     """Run the crew with provided inputs, zip the `output` folder and return status + zip path."""
     # Determine engineering_team root directory (one level above src)
     package_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -440,6 +437,81 @@ def run_kickoff(requirements: str, module_name: str, class_name: str, llm_model:
 
     status = f'✅ Done — output zipped'
     return status, zip_path
+
+
+def run_kickoff(
+    requirements: str,
+    module_name: str,
+    class_name: str,
+    llm_provider: str = None,
+    llm_model: str = None,
+):
+    """Run iterative workflow with provided inputs, then zip output folder."""
+    package_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    output_dir = os.path.join(package_root, 'output')
+    os.makedirs(output_dir, exist_ok=True)
+    agents_yaml_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "config",
+        "agents.yaml",
+    )
+
+    def _clear_output_dir(path: str):
+        import shutil
+        for entry in os.listdir(path):
+            full = os.path.join(path, entry)
+            try:
+                if os.path.isfile(full) or os.path.islink(full):
+                    os.remove(full)
+                elif os.path.isdir(full):
+                    shutil.rmtree(full)
+            except Exception:
+                pass
+
+    _clear_output_dir(output_dir)
+
+    selected_model = (llm_model or "").strip()
+    provider = (llm_provider or "").strip()
+    provider_models = get_available_models(provider) if provider else []
+
+    # Guard against stale dropdown values and force a model for the chosen provider.
+    if provider_models and selected_model not in provider_models:
+        selected_model = provider_models[0]
+
+    # Hard-switch all agent models in YAML.
+    if selected_model:
+        with open(agents_yaml_path, "r", encoding="utf-8") as f:
+            original_agents_yaml = f.read()
+        rewritten = re.sub(
+            r"(?m)^(\s*llm:\s*).*$",
+            rf"\1{selected_model}",
+            original_agents_yaml,
+        )
+        with open(agents_yaml_path, "w", encoding="utf-8") as f:
+            f.write(rewritten)
+        print(f"Hard-switched agents.yaml llm to: {selected_model}")
+
+    try:
+        from engineering_team.main import run_workflow
+
+        result = run_workflow(
+            requirements_text=requirements,
+            module_name_text=module_name,
+            class_name_text=class_name,
+            llm_model=selected_model or None,
+            max_iterations=3,
+        )
+        print(f"Workflow completed successfully: {result}")
+    except Exception as e:
+        error_msg = f"Workflow execution failed: {str(e)}"
+        print(error_msg)
+        return error_msg, None
+
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    zip_name = f'run_{timestamp}.zip'
+    zip_path = os.path.join(output_dir, zip_name)
+    _zip_output(output_dir, zip_path)
+    return 'Done - output zipped', zip_path
 
 
 def start_ui(server_name: str = '0.0.0.0', server_port: int = 7860):
@@ -530,7 +602,7 @@ def start_ui(server_name: str = '0.0.0.0', server_port: int = 7860):
         # Store process reference for cleanup
         app_process = {'proc': None}
 
-        def on_create(r, m, c, llm):
+        def on_create(r, m, c, provider, llm):
             try:
                 # Stop previous app if running
                 if app_process['proc']:
@@ -544,7 +616,13 @@ def start_ui(server_name: str = '0.0.0.0', server_port: int = 7860):
                 print(f"🔍 Selected LLM from UI: {llm}")
                 
                 # Run the crew with selected LLM
-                status_text, zip_path = run_kickoff(r, m, c, llm_model=llm)
+                status_text, zip_path = run_kickoff(
+                    r,
+                    m,
+                    c,
+                    llm_provider=provider,
+                    llm_model=llm
+                )
                 
                 # Check if execution failed (zip_path is None)
                 if zip_path is None:
@@ -761,7 +839,7 @@ def start_ui(server_name: str = '0.0.0.0', server_port: int = 7860):
 
         create_btn.click(
             on_create, 
-            inputs=[req, module_name, class_name, llm_model], 
+            inputs=[req, module_name, class_name, llm_provider, llm_model], 
             outputs=[status, preview_html, download, push_git_btn]
         )
 

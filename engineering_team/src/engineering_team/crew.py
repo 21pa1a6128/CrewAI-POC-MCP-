@@ -56,7 +56,7 @@ class EngineeringTeam():
     agents_config = 'config/agents.yaml'
     tasks_config = 'config/tasks.yaml'
     _llm_override: Optional[str] = None
-    _fallback_llm: str = os.getenv("FALLBACK_LLM", "gpt-4o-mini")  # Fallback model when Groq rate limits are hit
+    _fallback_llm: str = os.getenv("FALLBACK_LLM", "openai/gpt-4o-mini")  # Fallback model when Groq rate limits are hit
 
     def set_llm_override(self, llm_model: Optional[str]):
         """Set the LLM model to override for all agents"""
@@ -124,32 +124,52 @@ class EngineeringTeam():
 
     @task
     def design_task(self) -> Task:
+        config = self.tasks_config['design_task'].copy()
+        config.pop('agent', None)
+        config.pop('context', None)
         return Task(
-            config=self.tasks_config['design_task']
+            config=config,
+            agent=self.engineering_lead(),
         )
 
     @task
     def code_task(self) -> Task:
+        config = self.tasks_config['code_task'].copy()
+        config.pop('agent', None)
+        config.pop('context', None)
         return Task(
-            config=self.tasks_config['code_task'],
+            config=config,
+            agent=self.backend_engineer(),
         )
 
     @task
     def code_review_task(self) -> Task:
+        config = self.tasks_config['code_review_task'].copy()
+        config.pop('agent', None)
+        config.pop('context', None)
         return Task(
-            config=self.tasks_config['code_review_task'],
+            config=config,
+            agent=self.code_reviewer(),
         )
 
     @task
     def frontend_task(self) -> Task:
+        config = self.tasks_config['frontend_task'].copy()
+        config.pop('agent', None)
+        config.pop('context', None)
         return Task(
-            config=self.tasks_config['frontend_task'],
+            config=config,
+            agent=self.frontend_engineer(),
         )
 
     @task
     def test_task(self) -> Task:
+        config = self.tasks_config['test_task'].copy()
+        config.pop('agent', None)
+        config.pop('context', None)
         return Task(
-            config=self.tasks_config['test_task'],
+            config=config,
+            agent=self.test_engineer(),
         )   
 
     @crew
